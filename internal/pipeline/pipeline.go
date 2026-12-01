@@ -86,32 +86,7 @@ func (r *Runner) Run(ctx context.Context, video SourceVideo, progress chan<- Pro
 		return run, err
 	}
 
-	if err := r.runStage(ctx, progress, "platform_formatting", "Formatting clips...", "Formatting complete", func() error {
-		formatted, err := r.stages.PlatformFormatting.Execute(ctx, run.ClipCandidates, progress)
-		if err != nil {
-			return err
-		}
-		run.FormattedClips = formatted
-		return nil
-	}); err != nil {
-		run.Status = "failed"
-		run.Error = fmt.Sprintf("platform formatting failed: %v", err)
-		return run, err
-	}
-
-	if err := r.runStage(ctx, progress, "export", "Exporting clips...", "Export complete", func() error {
-		_, err := r.stages.Export.Execute(ctx, run.FormattedClips, progress)
-		if err != nil {
-			return err
-		}
-		return nil
-	}); err != nil {
-		run.Status = "failed"
-		run.Error = fmt.Sprintf("export failed: %v", err)
-		return run, err
-	}
-
-	run.Status = "complete"
+	run.Status = "ready_for_review"
 	return run, nil
 }
 

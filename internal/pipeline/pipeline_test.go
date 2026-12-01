@@ -103,8 +103,8 @@ func TestRunner_ExecutesStagesInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
-	if run.Status != "complete" {
-		t.Fatalf("expected status 'complete', got %q", run.Status)
+	if run.Status != "ready_for_review" {
+		t.Fatalf("expected status 'ready_for_review', got %q", run.Status)
 	}
 	if len(run.ClipCandidates) != 1 || run.ClipCandidates[0].ID != "clip-1" {
 		t.Fatalf("expected 1 clip with ID clip-1, got %+v", run.ClipCandidates)

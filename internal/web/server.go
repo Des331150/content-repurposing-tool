@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Des331150/content-repurposing-tool/internal/pipeline"
 )
@@ -22,6 +23,7 @@ type Server struct {
 	templates *template.Template
 	mu        sync.RWMutex
 	runs      map[string]*pipeline.GenerationRun
+	nextRunID atomic.Uint64
 }
 
 func NewServer(port int, workDir, outputDir string, p *pipeline.Runner) *Server {
