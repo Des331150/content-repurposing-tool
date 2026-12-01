@@ -10,33 +10,36 @@
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; color: #333; }
         .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
-        h1 { margin-bottom: 20px; }
+        h1 { margin-bottom: 20px; font-size: 2rem; }
+        h2 { font-size: 1.5rem; }
         .upload-form { background: white; padding: 40px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); text-align: center; }
         .upload-form input[type="file"] { margin: 20px 0; }
-        .upload-form button { background: #4CAF50; color: white; border: none; padding: 12px 24px; border-radius: 4px; cursor: pointer; font-size: 16px; }
-        .upload-form button:hover { background: #45a049; }
+        .upload-form button { background: #176b3a; color: white; border: none; padding: 12px 24px; border-radius: 4px; cursor: pointer; font-size: 16px; }
+        .upload-form button:hover { background: #155c32; }
         .clip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; }
         .clip-card { background: white; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); padding: 16px; }
-        .clip-card .thumbnail { width: 100%; aspect-ratio: 9/16; background: #ddd; border-radius: 4px; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; color: #999; }
         .clip-card .info { margin-bottom: 8px; }
         .clip-card .info .duration { color: #666; font-size: 14px; }
         .clip-card .info .snippet { margin-top: 4px; font-size: 14px; color: #333; }
         .clip-card .controls { display: flex; gap: 8px; flex-wrap: wrap; }
         .clip-card .controls form { display: inline; }
         .clip-card .controls button { padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; }
-        .btn-accept { background: #4CAF50; color: white; }
-        .btn-reject { background: #f44336; color: white; }
-        .btn-edit { background: #2196F3; color: white; }
+        .btn-accept { background: #176b3a; color: white; }
+        .btn-reject { background: #b42318; color: white; }
+        .btn-edit { background: #145da0; color: white; }
         .status-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
         .status-accepted { background: #e8f5e9; color: #2e7d32; }
         .status-rejected { background: #fbe9e7; color: #c62828; }
         .progress-bar { width: 100%; height: 20px; background: #e0e0e0; border-radius: 10px; overflow: hidden; margin: 20px 0; }
         .progress-bar .fill { height: 100%; background: #4CAF50; transition: width 0.3s; }
         .actions { margin-top: 20px; display: flex; gap: 10px; }
-        .actions a { padding: 10px 20px; background: #2196F3; color: white; text-decoration: none; border-radius: 4px; }
+        .actions a { padding: 10px 20px; background: #145da0; color: white; text-decoration: none; border-radius: 4px; }
         .edit-form { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
         .edit-form input { width: 80px; padding: 4px; border: 1px solid #ddd; border-radius: 4px; }
-        .edit-form button { padding: 4px 8px; background: #2196F3; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        .edit-form button { padding: 4px 8px; background: #145da0; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        .source-preview { width: min(100%, 720px); max-height: 60vh; display: block; margin: 0 auto 24px; background: #111; }
+        .preview-action { padding: 6px 12px; border: 1px solid #777; border-radius: 4px; background: white; cursor: pointer; }
+        .edit-error { color: #b42318; margin-top: 6px; }
     </style>
 </head>
 <body>
@@ -78,12 +81,13 @@
             </div>
         {{else if eq .Page "review"}}
             <h1>Run {{.RunID}}</h1>
+            <section aria-label="Source video preview">
+                <p>Source duration: {{printf "%.1f" .Run.SourceVideo.Duration}} seconds</p>
+                <video id="source-preview" class="source-preview" controls preload="metadata" playsinline src="/run/{{.RunID}}/source" aria-label="Source video preview"></video>
+            </section>
             <div class="clip-grid">
                 {{range .Run.ClipCandidates}}
                     <div class="clip-card">
-                        <div class="thumbnail">
-                            <span>{{.ID}}</span>
-                        </div>
                         <div class="info">
                             <div class="duration">{{printf "%.1f" .Duration}}s</div>
                             <div class="snippet">{{.TranscriptSnippet}}</div>
@@ -105,10 +109,16 @@
                                 </form>
                             {{end}}
                             <form class="edit-form" hx-post="/run/{{$.RunID}}/clip/{{.ID}}/edit" hx-target="body">
-                                <input type="number" name="start" step="0.1" placeholder="Start (s)" value="{{printf "%.1f" .Start}}">
-                                <input type="number" name="end" step="0.1" placeholder="End (s)" value="{{printf "%.1f" .End}}">
+                                <label>Start (s)
+                                    <input type="number" name="start" min="0" max="{{printf "%.1f" $.Run.SourceVideo.Duration}}" step="0.1" required value="{{if and $.EditClipID (eq $.EditClipID .ID)}}{{$.DraftStart}}{{else}}{{printf "%.1f" .Start}}{{end}}">
+                                </label>
+                                <label>End (s)
+                                    <input type="number" name="end" min="0" max="{{printf "%.1f" $.Run.SourceVideo.Duration}}" step="0.1" required value="{{if and $.EditClipID (eq $.EditClipID .ID)}}{{$.DraftEnd}}{{else}}{{printf "%.1f" .End}}{{end}}">
+                                </label>
                                 <button type="submit" class="btn-edit">Edit</button>
                             </form>
+                            {{if and $.EditError (eq $.EditClipID .ID)}}<p class="edit-error" role="alert">{{$.EditError}}</p>{{end}}
+                            <button type="button" class="preview-action" aria-label="Preview {{.ID}} from its current start to end" data-preview-clip="{{.ID}}">Preview range</button>
                         </div>
                     </div>
                 {{end}}
@@ -119,6 +129,35 @@
             <form method="post" action="/run/{{.RunID}}/render" class="actions">
                 <button type="submit">Render accepted clips</button>
             </form>
+            <script>
+                (() => {
+                    const player = document.getElementById('source-preview');
+                    if (!player) return;
+                    let stopAt = null;
+                    document.querySelectorAll('[data-preview-clip]').forEach((button) => {
+                        button.addEventListener('click', () => {
+                            const card = button.closest('.clip-card');
+                            const start = Number(card.querySelector('[name="start"]').value);
+                            const end = Number(card.querySelector('[name="end"]').value);
+                            if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) return;
+                            stopAt = end;
+                            const playRange = () => {
+                                player.currentTime = start;
+                                player.play().catch(() => {});
+                            };
+                            if (player.readyState >= 1) playRange();
+                            else player.addEventListener('loadedmetadata', playRange, { once: true });
+                        });
+                    });
+                    player.addEventListener('timeupdate', () => {
+                        if (stopAt !== null && player.currentTime >= stopAt) {
+                            player.pause();
+                            player.currentTime = stopAt;
+                            stopAt = null;
+                        }
+                    });
+                })();
+            </script>
         {{end}}
     </div>
 </body>
