@@ -57,7 +57,25 @@
         {{else if eq .Page "failed"}}
             <h1>Run {{.RunID}} failed</h1>
             <p role="alert">{{.Run.Error}}</p>
+            {{if .Run.ClipCandidates}}
+                <form method="post" action="/run/{{.RunID}}/render">
+                    <button type="submit">Retry rendering accepted clips</button>
+                </form>
+            {{end}}
             <div class="actions"><a href="/">Upload Another Video</a></div>
+        {{else if eq .Page "complete"}}
+            <h1>Run {{.RunID}} complete</h1>
+            <ul>
+                {{range .Run.ClipCandidates}}
+                    {{if .Accepted}}
+                        <li><a href="/run/{{$.RunID}}/clip/{{.ID}}/download">Download {{.ID}}</a></li>
+                    {{end}}
+                {{end}}
+            </ul>
+            <div class="actions">
+                <a href="/run/{{.RunID}}/download-all">Download all accepted</a>
+                <a href="/">Upload Another Video</a>
+            </div>
         {{else if eq .Page "review"}}
             <h1>Run {{.RunID}}</h1>
             <div class="clip-grid">
@@ -98,6 +116,9 @@
             <div class="actions">
                 <a href="/">Upload Another Video</a>
             </div>
+            <form method="post" action="/run/{{.RunID}}/render" class="actions">
+                <button type="submit">Render accepted clips</button>
+            </form>
         {{end}}
     </div>
 </body>

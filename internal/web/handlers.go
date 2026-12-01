@@ -125,10 +125,12 @@ func (s *Server) handleViewRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	page := "review"
-	if run.Status == "running" {
+	if run.Status == "running" || run.Status == "rendering" {
 		page = "progress"
 	} else if run.Status == "failed" {
 		page = "failed"
+	} else if run.Status == "complete" {
+		page = "complete"
 	}
 	s.templates.ExecuteTemplate(w, "layout.html", map[string]interface{}{
 		"Title": "Run " + runID,
@@ -144,7 +146,7 @@ func (s *Server) handleAcceptClip(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	run, ok := s.runs[runID]
-	if ok {
+	if ok && run.Status == "ready_for_review" {
 		for i := range run.ClipCandidates {
 			if run.ClipCandidates[i].ID == clipID {
 				run.ClipCandidates[i].Accepted = true
@@ -163,7 +165,7 @@ func (s *Server) handleRejectClip(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	run, ok := s.runs[runID]
-	if ok {
+	if ok && run.Status == "ready_for_review" {
 		for i := range run.ClipCandidates {
 			if run.ClipCandidates[i].ID == clipID {
 				run.ClipCandidates[i].Accepted = false
@@ -185,7 +187,7 @@ func (s *Server) handleEditClip(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	run, ok := s.runs[runID]
-	if ok {
+	if ok && run.Status == "ready_for_review" {
 		for i := range run.ClipCandidates {
 			if run.ClipCandidates[i].ID == clipID {
 				if startStr != "" {
@@ -208,6 +210,82 @@ func (s *Server) handleEditClip(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("/run/%s", runID), http.StatusSeeOther)
 }
 
+func (s *Server) handleRenderRun(w http.ResponseWriter, r *http.Request) {
+	runID := r.PathValue("id")
+	s.mu.Lock()
+	run, ok := s.runs[runID]
+	if !ok {
+		s.mu.Unlock()
+		http.Error(w, "Run not found", http.StatusNotFound)
+		return
+	}
+	if run.Status != "ready_for_review" && !(run.Status == "failed" && len(run.ClipCandidates) > 0) {
+		s.mu.Unlock()
+		http.Error(w, "Run is not ready to render", http.StatusConflict)
+		return
+	}
+	var accepted []pipeline.ClipCandidate
+	for _, clip := range run.ClipCandidates {
+		if clip.Accepted {
+			accepted = append(accepted, clip)
+		}
+	}
+	if len(accepted) == 0 {
+		s.mu.Unlock()
+		http.Error(w, "Please accept at least one clip before rendering", http.StatusBadRequest)
+		return
+	}
+	snapshot := *run
+	snapshot.ClipCandidates = accepted
+	run.Status = "rendering"
+	run.Error = ""
+	run.RenderedPaths = nil
+	run.Progress = pipeline.ProgressUpdate{Stage: "platform_formatting", Message: "Starting clip rendering..."}
+	s.mu.Unlock()
+
+	progress := make(chan pipeline.ProgressUpdate, 100)
+	progressDone := make(chan struct{})
+	go func() {
+		defer close(progressDone)
+		for update := range progress {
+			s.mu.Lock()
+			if current, ok := s.runs[runID]; ok {
+				current.Progress = update
+			}
+			s.mu.Unlock()
+			log.Printf("[%s] %s: %d%% - %s", runID, update.Stage, update.Percent, update.Message)
+		}
+	}()
+
+	go func() {
+		formatted, paths, err := s.pipeline.Render(context.Background(), snapshot, progress)
+		<-progressDone
+		if err != nil {
+			for _, clip := range accepted {
+				os.Remove(filepath.Join(filepath.Dir(snapshot.SourceVideo.Path), "clips", clip.ID+".mp4"))
+			}
+		}
+		s.mu.Lock()
+		if current, ok := s.runs[runID]; ok {
+			if err != nil {
+				current.Status = "failed"
+				current.Error = err.Error()
+				current.RenderedPaths = nil
+			} else {
+				current.FormattedClips = formatted
+				current.RenderedPaths = paths
+				current.Status = "complete"
+			}
+		}
+		s.mu.Unlock()
+		if err != nil {
+			log.Printf("Render for run %s failed: %v", runID, err)
+		}
+	}()
+
+	http.Redirect(w, r, fmt.Sprintf("/run/%s", runID), http.StatusSeeOther)
+}
+
 func (s *Server) handleDownloadClip(w http.ResponseWriter, r *http.Request) {
 	runID := r.PathValue("id")
 	clipID := r.PathValue("clipID")
@@ -218,14 +296,22 @@ func (s *Server) handleDownloadClip(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Run not found", http.StatusNotFound)
 		return
 	}
+	if run.Status != "complete" {
+		http.Error(w, "Run has no completed renders", http.StatusConflict)
+		return
+	}
 
 	for _, clip := range run.ClipCandidates {
-		if clip.ID == clipID {
-			outputPath := filepath.Join(s.outputDir, clipID+".mp4")
-			w.Header().Set("Content-Type", "video/mp4")
-			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.mp4", clipID))
-			http.ServeFile(w, r, outputPath)
-			return
+		if clip.ID == clipID && clip.Accepted {
+			for _, outputPath := range run.RenderedPaths {
+				if filepath.Base(outputPath) != clipID+".mp4" {
+					continue
+				}
+				w.Header().Set("Content-Type", "video/mp4")
+				w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.mp4", clipID))
+				http.ServeFile(w, r, outputPath)
+				return
+			}
 		}
 	}
 	http.Error(w, "Clip not found", http.StatusNotFound)
@@ -239,7 +325,7 @@ func (s *Server) handleProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if run.Status != "running" {
+	if run.Status != "running" && run.Status != "rendering" {
 		w.Header().Set("HX-Redirect", fmt.Sprintf("/run/%s", runID))
 		return
 	}
@@ -281,9 +367,13 @@ func (s *Server) handleDownloadAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Run not found", http.StatusNotFound)
 		return
 	}
+	if run.Status != "complete" {
+		http.Error(w, "Run has no completed renders", http.StatusConflict)
+		return
+	}
 
-	zipPath := filepath.Join(s.workDir, runID+".zip")
-	if err := createZip(zipPath, run.ClipCandidates, s.outputDir); err != nil {
+	zipPath := filepath.Join(s.workDir, runID, "clips.zip")
+	if err := createZip(zipPath, run.RenderedPaths); err != nil {
 		http.Error(w, "Failed to create archive", http.StatusInternalServerError)
 		return
 	}
@@ -293,7 +383,7 @@ func (s *Server) handleDownloadAll(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, zipPath)
 }
 
-func createZip(zipPath string, clips []pipeline.ClipCandidate, outputDir string) error {
+func createZip(zipPath string, renderedPaths []string) error {
 	zipFile, err := os.Create(zipPath)
 	if err != nil {
 		return err
@@ -303,20 +393,13 @@ func createZip(zipPath string, clips []pipeline.ClipCandidate, outputDir string)
 	zipWriter := zip.NewWriter(zipFile)
 	defer zipWriter.Close()
 
-	for _, clip := range clips {
-		if !clip.Accepted {
-			continue
-		}
-		clipPath := filepath.Join(outputDir, clip.ID+".mp4")
-		if _, err := os.Stat(clipPath); os.IsNotExist(err) {
-			continue
-		}
+	for _, clipPath := range renderedPaths {
 		f, err := os.Open(clipPath)
 		if err != nil {
 			return err
 		}
 
-		w, err := zipWriter.Create(clip.ID + ".mp4")
+		w, err := zipWriter.Create(filepath.Base(clipPath))
 		if err != nil {
 			f.Close()
 			return err

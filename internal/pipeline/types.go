@@ -61,6 +61,7 @@ type GenerationRun struct {
 	SceneBoundaries  []SceneBoundary
 	ClipCandidates   []ClipCandidate
 	FormattedClips   []FormattedClip
+	RenderedPaths    []string
 	Status           string
 	Error            string
 	Progress         ProgressUpdate

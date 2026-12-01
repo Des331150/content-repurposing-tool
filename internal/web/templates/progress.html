@@ -1,6 +1,7 @@
 {{define "progress"}}
 <div id="progress" hx-get="/run/{{.RunID}}/progress" hx-trigger="every 2s" hx-swap="outerHTML">
     {{with .Run.Progress}}
+        <p>Status: {{$.Run.Status}}</p>
         <p>Stage: {{.Stage}}</p>
         <p>{{.Message}}</p>
         <div class="progress-bar" role="progressbar" aria-valuenow="{{.Percent}}" aria-valuemin="0" aria-valuemax="100">
