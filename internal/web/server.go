@@ -47,6 +47,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("POST /upload", s.handleUpload)
 	mux.HandleFunc("GET /run/{id}", s.handleViewRun)
+	mux.HandleFunc("GET /run/{id}/source", s.handleSourceVideo)
 	mux.HandleFunc("POST /run/{id}/clip/{clipID}/accept", s.handleAcceptClip)
 	mux.HandleFunc("POST /run/{id}/clip/{clipID}/reject", s.handleRejectClip)
 	mux.HandleFunc("POST /run/{id}/clip/{clipID}/edit", s.handleEditClip)

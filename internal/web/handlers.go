@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/Des331150/content-repurposing-tool/internal/pipeline"
 )
@@ -61,10 +63,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to save file", http.StatusInternalServerError)
 		return
 	}
+	duration, err := probeVideoDuration(r.Context(), videoPath)
+	if err != nil {
+		os.RemoveAll(runDir)
+		http.Error(w, fmt.Sprintf("Could not read video duration: %v", err), http.StatusUnprocessableEntity)
+		return
+	}
 
 	video := pipeline.SourceVideo{
 		Path:     videoPath,
-		Duration: 60,
+		Duration: duration,
 	}
 
 	run := &pipeline.GenerationRun{ID: runID, SourceVideo: video, Status: "running"}
@@ -116,6 +124,15 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("/run/%s", runID), http.StatusSeeOther)
 }
 
+func (s *Server) handleSourceVideo(w http.ResponseWriter, r *http.Request) {
+	run, ok := s.runSnapshot(r.PathValue("id"))
+	if !ok || run.SourceVideo.Path == "" {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, run.SourceVideo.Path)
+}
+
 func (s *Server) handleViewRun(w http.ResponseWriter, r *http.Request) {
 	runID := r.PathValue("id")
 	run, ok := s.runSnapshot(runID)
@@ -133,10 +150,13 @@ func (s *Server) handleViewRun(w http.ResponseWriter, r *http.Request) {
 		page = "complete"
 	}
 	s.templates.ExecuteTemplate(w, "layout.html", map[string]interface{}{
-		"Title": "Run " + runID,
-		"Page":  page,
-		"Run":   run,
-		"RunID": runID,
+		"Title":      "Run " + runID,
+		"Page":       page,
+		"Run":        run,
+		"RunID":      runID,
+		"EditClipID": "",
+		"DraftStart": "",
+		"DraftEnd":   "",
 	})
 }
 
@@ -181,33 +201,91 @@ func (s *Server) handleRejectClip(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleEditClip(w http.ResponseWriter, r *http.Request) {
 	runID := r.PathValue("id")
 	clipID := r.PathValue("clipID")
-
-	startStr := r.FormValue("start")
-	endStr := r.FormValue("end")
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid edit form", http.StatusBadRequest)
+		return
+	}
+	startText, endText := r.FormValue("start"), r.FormValue("end")
+	run, ok := s.runSnapshot(runID)
+	if !ok {
+		http.Error(w, "Run not found", http.StatusNotFound)
+		return
+	}
+	if run.Status != "ready_for_review" {
+		http.Error(w, "Run is not open for edits", http.StatusConflict)
+		return
+	}
+	found := false
+	for _, clip := range run.ClipCandidates {
+		if clip.ID == clipID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		http.Error(w, "Clip not found", http.StatusNotFound)
+		return
+	}
+	start, end, err := parseClipBounds(startText, endText, run.SourceVideo.Duration)
+	if err != nil {
+		s.templates.ExecuteTemplate(w, "layout.html", map[string]interface{}{
+			"Title":      "Run " + runID,
+			"Page":       "review",
+			"Run":        run,
+			"RunID":      runID,
+			"EditError":  err.Error(),
+			"EditClipID": clipID,
+			"DraftStart": startText,
+			"DraftEnd":   endText,
+		})
+		return
+	}
 
 	s.mu.Lock()
-	run, ok := s.runs[runID]
-	if ok && run.Status == "ready_for_review" {
-		for i := range run.ClipCandidates {
-			if run.ClipCandidates[i].ID == clipID {
-				if startStr != "" {
-					var start float64
-					fmt.Sscanf(startStr, "%f", &start)
-					run.ClipCandidates[i].Start = start
-				}
-				if endStr != "" {
-					var end float64
-					fmt.Sscanf(endStr, "%f", &end)
-					run.ClipCandidates[i].End = end
-				}
-				run.ClipCandidates[i].Duration = run.ClipCandidates[i].End - run.ClipCandidates[i].Start
-				break
-			}
+	run, ok = s.runs[runID]
+	if !ok || run.Status != "ready_for_review" {
+		s.mu.Unlock()
+		http.Error(w, "Run is not open for edits", http.StatusConflict)
+		return
+	}
+	for i := range run.ClipCandidates {
+		if run.ClipCandidates[i].ID == clipID {
+			run.ClipCandidates[i].Start = start
+			run.ClipCandidates[i].End = end
+			run.ClipCandidates[i].Duration = end - start
+			break
 		}
 	}
 	s.mu.Unlock()
 
 	http.Redirect(w, r, fmt.Sprintf("/run/%s", runID), http.StatusSeeOther)
+}
+
+func parseClipBounds(startText, endText string, sourceDuration float64) (float64, float64, error) {
+	start, err := strconv.ParseFloat(startText, 64)
+	if err != nil || math.IsNaN(start) || math.IsInf(start, 0) {
+		return 0, 0, fmt.Errorf("Start time must be a finite number.")
+	}
+	end, err := strconv.ParseFloat(endText, 64)
+	if err != nil || math.IsNaN(end) || math.IsInf(end, 0) {
+		return 0, 0, fmt.Errorf("End time must be a finite number.")
+	}
+	if math.IsNaN(sourceDuration) || math.IsInf(sourceDuration, 0) || sourceDuration <= 0 {
+		return 0, 0, fmt.Errorf("Source video duration is unavailable.")
+	}
+	if start < 0 {
+		return 0, 0, fmt.Errorf("Start time cannot be negative.")
+	}
+	if end <= start {
+		return 0, 0, fmt.Errorf("End time must be after start time.")
+	}
+	if end-start > 60 {
+		return 0, 0, fmt.Errorf("Clip duration cannot exceed 60 seconds.")
+	}
+	if end > sourceDuration {
+		return 0, 0, fmt.Errorf("End time exceeds the source video duration of %.1f seconds.", sourceDuration)
+	}
+	return start, end, nil
 }
 
 func (s *Server) handleRenderRun(w http.ResponseWriter, r *http.Request) {
