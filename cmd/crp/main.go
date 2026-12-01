@@ -38,7 +38,7 @@ func main() {
 		NarrativeAnalysis:  &stages.NarrativeAnalysis{APIKey: cfg.OpenRouter.APIKey, Model: cfg.OpenRouter.Model},
 		SceneDetection:     &stages.SceneDetection{Threshold: cfg.SceneDetection.Threshold},
 		ClipSelection:      &stages.ClipSelection{},
-		PlatformFormatting: &stages.PlatformFormatting{WorkDir: workDir},
+		PlatformFormatting: &stages.PlatformFormatting{Platform: cfg.Export.DefaultPlatform},
 		Export:             &stages.Export{OutputDir: cfg.Export.OutputDir},
 	}
 

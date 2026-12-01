@@ -36,33 +36,35 @@ type SceneBoundary struct {
 }
 
 type ClipCandidate struct {
-	ID             string
-	Start          float64
-	End            float64
-	Duration       float64
+	ID                string
+	Start             float64
+	End               float64
+	Duration          float64
 	TranscriptSnippet string
-	ThumbnailPath  string
-	Accepted       bool
-	SourceVideoPath string
+	ThumbnailPath     string
+	Accepted          bool
+	SourceVideoPath   string
 }
 
 type FormattedClip struct {
-	Clip         ClipCandidate
-	OutputPath   string
-	Platform     string
+	Clip       ClipCandidate
+	OutputPath string
+	Platform   string
 }
 
 type GenerationRun struct {
-	ID              string
-	SourceVideo     SourceVideo
-	AudioTrack      *AudioTrack
-	Transcript      *Transcript
+	ID               string
+	SourceVideo      SourceVideo
+	AudioTrack       *AudioTrack
+	Transcript       *Transcript
 	NarrativeMoments []NarrativeMoment
 	SceneBoundaries  []SceneBoundary
 	ClipCandidates   []ClipCandidate
 	FormattedClips   []FormattedClip
-	Status          string
-	Error           string
+	RenderedPaths    []string
+	Status           string
+	Error            string
+	Progress         ProgressUpdate
 }
 
 type ProgressUpdate struct {

@@ -54,18 +54,22 @@ func (m *mockClipSelection) Execute(ctx context.Context, moments []NarrativeMome
 type mockPlatformFormatting struct {
 	result []FormattedClip
 	err    error
+	calls  int
 }
 
 func (m *mockPlatformFormatting) Execute(ctx context.Context, clips []ClipCandidate, progress chan<- ProgressUpdate) ([]FormattedClip, error) {
+	m.calls++
 	return m.result, m.err
 }
 
 type mockExport struct {
 	result []string
 	err    error
+	calls  int
 }
 
 func (m *mockExport) Execute(ctx context.Context, clips []FormattedClip, progress chan<- ProgressUpdate) ([]string, error) {
+	m.calls++
 	return m.result, m.err
 }
 
@@ -103,8 +107,11 @@ func TestRunner_ExecutesStagesInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
-	if run.Status != "complete" {
-		t.Fatalf("expected status 'complete', got %q", run.Status)
+	if run.Status != "ready_for_review" {
+		t.Fatalf("expected status 'ready_for_review', got %q", run.Status)
+	}
+	if stages.PlatformFormatting.(*mockPlatformFormatting).calls != 0 || stages.Export.(*mockExport).calls != 0 {
+		t.Fatal("formatting and export must not run before review")
 	}
 	if len(run.ClipCandidates) != 1 || run.ClipCandidates[0].ID != "clip-1" {
 		t.Fatalf("expected 1 clip with ID clip-1, got %+v", run.ClipCandidates)
@@ -113,6 +120,29 @@ func TestRunner_ExecutesStagesInOrder(t *testing.T) {
 	progressUpdates := collectProgress(progress)
 	if len(progressUpdates) == 0 {
 		t.Fatal("expected progress updates")
+	}
+}
+
+func TestRunnerRenderRunsFormattingAndExport(t *testing.T) {
+	formatter := &mockPlatformFormatting{result: []FormattedClip{{Clip: ClipCandidate{ID: "clip-1"}, OutputPath: "clips/clip-1.mp4"}}}
+	exporter := &mockExport{result: []string{"clips/clip-1.mp4"}}
+	runner := NewRunner(PipelineStages{PlatformFormatting: formatter, Export: exporter})
+	progress := make(chan ProgressUpdate, 20)
+	formatted, paths, err := runner.Render(context.Background(), GenerationRun{
+		Status:         "ready_for_review",
+		ClipCandidates: []ClipCandidate{{ID: "clip-1", Accepted: true}},
+	}, progress)
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	if len(formatted) != 1 || len(paths) != 1 || paths[0] != "clips/clip-1.mp4" {
+		t.Fatalf("Render() = (%v, %v), want one formatted clip and its output path", formatted, paths)
+	}
+	if formatter.calls != 1 || exporter.calls != 1 {
+		t.Fatalf("calls = formatter:%d exporter:%d, want 1 each", formatter.calls, exporter.calls)
+	}
+	if len(collectProgress(progress)) == 0 {
+		t.Fatal("expected render progress updates")
 	}
 }
 

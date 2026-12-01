@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Des331150/content-repurposing-tool/internal/pipeline"
 )
@@ -22,6 +23,7 @@ type Server struct {
 	templates *template.Template
 	mu        sync.RWMutex
 	runs      map[string]*pipeline.GenerationRun
+	nextRunID atomic.Uint64
 }
 
 func NewServer(port int, workDir, outputDir string, p *pipeline.Runner) *Server {
@@ -48,6 +50,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("POST /run/{id}/clip/{clipID}/accept", s.handleAcceptClip)
 	mux.HandleFunc("POST /run/{id}/clip/{clipID}/reject", s.handleRejectClip)
 	mux.HandleFunc("POST /run/{id}/clip/{clipID}/edit", s.handleEditClip)
+	mux.HandleFunc("POST /run/{id}/render", s.handleRenderRun)
 	mux.HandleFunc("GET /run/{id}/clip/{clipID}/download", s.handleDownloadClip)
 	mux.HandleFunc("GET /run/{id}/progress", s.handleProgress)
 	mux.HandleFunc("GET /run/{id}/download-all", s.handleDownloadAll)

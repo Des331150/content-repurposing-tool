@@ -78,6 +78,9 @@ func (r *Runner) Run(ctx context.Context, video SourceVideo, progress chan<- Pro
 		if err != nil {
 			return err
 		}
+		for i := range clips {
+			clips[i].SourceVideoPath = video.Path
+		}
 		run.ClipCandidates = clips
 		return nil
 	}); err != nil {
@@ -86,33 +89,30 @@ func (r *Runner) Run(ctx context.Context, video SourceVideo, progress chan<- Pro
 		return run, err
 	}
 
-	if err := r.runStage(ctx, progress, "platform_formatting", "Formatting clips...", "Formatting complete", func() error {
-		formatted, err := r.stages.PlatformFormatting.Execute(ctx, run.ClipCandidates, progress)
-		if err != nil {
-			return err
-		}
-		run.FormattedClips = formatted
-		return nil
-	}); err != nil {
-		run.Status = "failed"
-		run.Error = fmt.Sprintf("platform formatting failed: %v", err)
-		return run, err
-	}
-
-	if err := r.runStage(ctx, progress, "export", "Exporting clips...", "Export complete", func() error {
-		_, err := r.stages.Export.Execute(ctx, run.FormattedClips, progress)
-		if err != nil {
-			return err
-		}
-		return nil
-	}); err != nil {
-		run.Status = "failed"
-		run.Error = fmt.Sprintf("export failed: %v", err)
-		return run, err
-	}
-
-	run.Status = "complete"
+	run.Status = "ready_for_review"
 	return run, nil
+}
+
+func (r *Runner) Render(ctx context.Context, run GenerationRun, progress chan<- ProgressUpdate) ([]FormattedClip, []string, error) {
+	defer close(progress)
+	var formatted []FormattedClip
+	if err := r.runStage(ctx, progress, "platform_formatting", "Rendering accepted clips...", "Clip rendering complete", func() error {
+		var err error
+		formatted, err = r.stages.PlatformFormatting.Execute(ctx, run.ClipCandidates, progress)
+		return err
+	}); err != nil {
+		return nil, nil, fmt.Errorf("clip rendering failed: %w", err)
+	}
+
+	var paths []string
+	if err := r.runStage(ctx, progress, "export", "Verifying rendered clips...", "Rendered clips ready", func() error {
+		var err error
+		paths, err = r.stages.Export.Execute(ctx, formatted, progress)
+		return err
+	}); err != nil {
+		return nil, nil, fmt.Errorf("clip export failed: %w", err)
+	}
+	return formatted, paths, nil
 }
 
 func (r *Runner) runStage(ctx context.Context, progress chan<- ProgressUpdate, stageName, startMsg, endMsg string, fn func() error) error {

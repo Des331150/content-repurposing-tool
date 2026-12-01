@@ -14,7 +14,7 @@ type AudioExtraction struct {
 }
 
 func (s *AudioExtraction) Execute(ctx context.Context, video pipeline.SourceVideo, progress chan<- pipeline.ProgressUpdate) (*pipeline.AudioTrack, error) {
-	outputPath := filepath.Join(s.WorkDir, "audio.wav")
+	outputPath := filepath.Join(filepath.Dir(video.Path), "audio.wav")
 
 	args := []string{
 		"-i", video.Path,
